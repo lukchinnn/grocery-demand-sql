@@ -34,5 +34,6 @@ CREATE TABLE holidays_events (
     locale      TEXT NOT NULL,
     locale_name TEXT NOT NULL,
     description TEXT NOT NULL,
-    transferred BOOLEAN NOT NULL
+    transferred BOOLEAN NOT NULL,
+    PRIMARY KEY (date, locale_name, description)  -- 1 วันมีได้หลายเทศกาล จึงใช้ date อย่างเดียวไม่ได้
 );
