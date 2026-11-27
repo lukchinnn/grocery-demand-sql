@@ -177,3 +177,35 @@ SELECT count(*)                                                    AS promo_rows
        round(100.0 * count(*) FILTER (WHERE sales = 0) / count(*), 2) AS pct
 FROM sales
 WHERE onpromotion > 0;
+
+
+-- ---------------------------------------------------------------------
+-- 6. หมวดสินค้าที่ "ไม่ได้บันทึกยอด" ทั้งประเทศเป็นช่วงยาว
+--    รวมยอดทุกสาขาต่อหมวดต่อวัน ถ้าได้ 0 พร้อมกันทั้ง 54 สาขา หลังจากหมวดนั้นเคยมียอดแล้ว
+--    แทบเป็นไปไม่ได้ที่ไม่มีใครซื้อเลย -> น่าจะเป็นข้อมูลไม่ได้บันทึก (missing) ไม่ใช่ยอด 0 จริง
+--    ตัดวันที่ 1 ม.ค. ออก (ร้านส่วนใหญ่ปิดจริง)
+--    ผลกระทบ: YoY ปี 2014-2015 ใน 20_yoy_monthly_growth.sql แกว่งผิดปกติเพราะเรื่องนี้
+-- ---------------------------------------------------------------------
+\echo '== 6. families with nationwide zero-sales days (likely unrecorded) =='
+WITH family_day AS (
+    SELECT family, date, sum(sales) AS total_sales
+    FROM sales
+    GROUP BY family, date
+),
+first_sale AS (
+    SELECT family, min(date) AS first_sale_date
+    FROM family_day WHERE total_sales > 0
+    GROUP BY family
+)
+SELECT fd.family,
+       count(*)     AS zero_days,
+       min(fd.date) AS first_zero_day,
+       max(fd.date) AS last_zero_day
+FROM family_day fd
+JOIN first_sale f USING (family)
+WHERE fd.total_sales = 0
+  AND fd.date > f.first_sale_date
+  AND NOT (extract(month FROM fd.date) = 1 AND extract(day FROM fd.date) = 1)
+GROUP BY fd.family
+HAVING count(*) > 7
+ORDER BY zero_days DESC;
