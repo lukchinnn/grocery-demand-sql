@@ -37,3 +37,27 @@ PRIMARY KEY บังคับให้ค่า `date` ไม่ซ้ำกั
 
 **ข้อควรระวังตอน JOIN:** เมื่อ join `sales` กับ `holidays_events` ด้วย `date` อย่างเดียว แถวยอดขายอาจถูกนับซ้ำ
 ในวันที่มีหลายเหตุการณ์ ควรกรองด้วย `locale` / `locale_name` ให้ตรงกับเมืองของสาขาก่อน หรือรวมเป็น 1 แถวต่อวันก่อน join
+
+## พยากรณ์ยอดขาย 16 วัน
+
+| ขั้น | ไฟล์ |
+|---|---|
+| โหลด test.csv | `sql/40_test_table.sql` |
+| VIEW `features` (lag ≥ 16 วัน, วันหยุด, น้ำมัน forward-fill) | `sql/41_features_view.sql` |
+| Holdout → baseline → โมเดล → metric → เขียนผลกลับ DB → ไฟล์ส่ง Kaggle | `notebooks/forecast.ipynb` |
+
+ผลบน holdout (16 วันสุดท้ายของ train: 2017-07-31 ถึง 2017-08-15)
+
+| | RMSLE | MAE |
+|---|---|---|
+| Baseline `lag_21` | 0.633 | 92.7 |
+| Baseline `mean_16_43` (ดีที่สุด) | 0.550 | 99.0 |
+| **HistGradientBoosting (`log1p`)** | **0.401** | **70.3** |
+
+โมเดลดีกว่า baseline ที่ดีที่สุด **27%** (RMSLE) ผลทั้งหมดอยู่ในตาราง `forecast_results`
+
+```bash
+docker exec -i grocery-demand-sql-db-1 psql -U grocery -d grocery < sql/40_test_table.sql
+docker exec -i grocery-demand-sql-db-1 psql -U grocery -d grocery < sql/41_features_view.sql
+jupyter nbconvert --to notebook --execute --inplace notebooks/forecast.ipynb
+```
