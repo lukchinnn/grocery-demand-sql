@@ -17,12 +17,13 @@ Scored on a time-based holdout of the last 16 days of training data (2017-07-31 
 | **HistGradientBoosting**    | **0.401** | **70.3** |
 
 - **The model cuts RMSLE by 27% against the strongest baseline** (0.550 → 0.401), and by 37% against seasonal naive.
-  MAE drops from 99.0 to 70.3 units per series-day. Overall bias is +1.7%, so the model does not systematically over- or under-forecast.
+  MAE drops from 99.0 to 70.3 units per series-day. Overall bias is +1.7%, but this hides
+  large offsetting errors: daily bias runs from −14.1% (1 Aug) to +19.3% (13 Aug).
 - **Half of the absolute error comes from two families.** BEVERAGES (25.2%) and GROCERY I (24.5%) are the largest
   sources of error in units, even though their relative error (RMSLE 0.27 / 0.23) is among the lowest.
   Reducing errors for these two families has the largest effect on stock levels.
 - **Seasonal spikes the lags cannot see are the main weakness.** SCHOOL AND OFFICE SUPPLIES has the worst RMSLE (0.707)
-  and is under-forecast by 71%. Back-to-school demand jumps in August (store 44: from under 20 units a day to 300–700), and
+  and is under-forecast by 71%. Back-to-school demand jumps in August (store 44: from at most 19 units a day in June–July to 87–740 during the holdout), and
   no feature encodes the school calendar. The model still beats the baseline here (1.879).
 
 ![Actual vs forecast](docs/img/03_actual_vs_forecast.png)
@@ -123,7 +124,7 @@ From `sql/10_quality_checks.sql` (plus one issue found while inspecting forecast
 | **Stores that opened late** | 8 stores have all-zero sales for 2+ months at the start. Store 52 (Manta) has zeros for 1,570 days until 2017-04-20 | `is_open` flag (date ≥ first non-zero sale). Pre-opening rows are excluded from training and from analysis averages |
 | **Missing oil prices** | 486 weekend days have no row, and 43 weekdays have a `NULL` price | Forward-fill in SQL (`COUNT() OVER` to group rows + `MAX() OVER (PARTITION BY grp)`), because PostgreSQL has no `IGNORE NULLS` |
 | **Unrecorded family sales** | 11 families sell 0 units nationwide for 150–368 days, mostly 2014-02 to 2015-05 | Training starts at 2015-06-01. Lags are computed on full history first, so early rows still get lags |
-| **Missing promotion data** | Store 3 has `onpromotion = 0` across all 33 families on 2017-08-01 (136–405 on surrounding days), but sales are normal | Not fixed yet. The model reads "no promotions in a big family" as "store closed" (83% of such training rows have zero sales) and predicts ~200 units instead of ~8,000 for GROCERY I and BEVERAGES that day |
+| **Missing promotion data** | Store 3 has `onpromotion = 0` across all 33 families on 2017-08-01 (136–405 on surrounding days), but sales are normal | Not fixed yet. Likely cause: the model associates zero promotions with closed-store days. In training, 21.7% of GROCERY I and 12.0% of BEVERAGES rows with `onpromotion = 0` have zero sales, and in 574 of those 575 rows the whole store sold nothing. The model predicts ~200 units instead of ~8,000 for GROCERY I and BEVERAGES that day |
 | Impossible values | 0 negative sales, 0 negative `onpromotion` | None needed |
 
 ## Analysis
@@ -131,7 +132,7 @@ From `sql/10_quality_checks.sql` (plus one issue found while inspecting forecast
 | Question | SQL file | Finding |
 |----------|----------|---------|
 | How concentrated are sales? | `sql/21_pareto_families.sql` | **6 of 33** families = 82.6% of sales. GROCERY I alone is 32.0% |
-| Is sales growth real? | `sql/20_yoy_monthly_growth.sql` | 2017 months grow −0.3% to +15.6% YoY. The +60–80% swings in 2014–2016 come from unrecorded families and new stores, not demand |
+| Is sales growth real? | `sql/20_yoy_monthly_growth.sql` | 2017 months grow −0.3% to +15.6% YoY. The large 2014–2016 swings (−23% to +83%) overlap with unrecorded families and store openings, so they are not reliable evidence of demand growth. The contribution of each was not measured |
 | Which weekday sells most? | `sql/22_weekday_by_store_type.sql` | Sunday is 1.29× and Saturday 1.21× the weekly average, while Thursday is lowest (0.79×). Type A stores peak most on Sunday (1.42×) |
 | Do national holidays lift sales? | `sql/23_national_holiday_effect.sql` | National holiday days average +19.7% vs. normal days. 23 Dec (Navidad-2) is +56.3% vs. the same weekday, and 1 Jan is −50.5% |
 | Which families respond to promotions? | `sql/24_promotion_response.sql` | GROCERY I sells 1.43× more on promotion days, BEVERAGES 1.98×, SCHOOL AND OFFICE SUPPLIES 31× (correlation, not causal) |
@@ -183,8 +184,13 @@ validation, letting the model see the future. The holdout is the last 16 days of
 horizon), and the notebook asserts that the date ranges do not overlap. After model selection, the model is
 retrained on all data, including the holdout, before predicting the real test period.
 
-**Other features are known in advance**: day of week, day of month (paydays), holiday flags, planned promotions
-(given in `test.csv`), and store attributes. Oil price is forward-filled only from past values.
+**Calendar, promotion and store features are known in advance**: day of week, day of month (paydays), holiday flags, planned promotions
+(given in `test.csv`), and store attributes.
+
+**Known limitation: oil price leaks.** `oil_price` is the price on the forecast date itself, for both the holdout and
+the test period (`oil.csv` runs to 2017-08-31). Forward-filling only covers missing days. In a real 16-day forecast
+these prices would not be known, so the reported scores are not fully leakage-free. The effect on the score has not
+been measured. The fix is to lag oil by at least 16 days and retrain.
 
 ## Monitoring
 
