@@ -6,6 +6,24 @@ Forecasting 16 days of daily sales for 1,782 store × product-family series
 Data: [Kaggle – Store Sales: Time Series Forecasting](https://www.kaggle.com/competitions/store-sales-time-series-forecasting)
 (3,000,888 daily sales rows, 2013-01-01 to 2017-08-15).
 
+## Quick demo (no Kaggle account)
+
+```bash
+make demo        # synthetic data -> PostgreSQL -> all SQL -> model -> monitoring
+make demo-down   # remove the demo database
+```
+
+Needs Docker with Compose v2, `make`, and Python 3.10–3.13 with `venv`. The demo builds its own data
+(3 stores × 5 families × 2 years) and uses a separate database on port 5433, so it never touches the real one.
+
+> **Every result in this README comes from the real Kaggle data, not from the demo.** Demo numbers come from
+> invented data and say nothing about forecast quality.
+
+The generator ([`scripts/make_sample_data.py`](scripts/make_sample_data.py)) plants the same kinds of problems as
+the real data: missing 25 December, a late-opening store, missing oil prices, an unrecorded family and missing
+promotions. Analyses that need 2014–early 2015 data (store growth, the 2015 earthquake comparison) return empty
+or `NULL` results in the demo.
+
 ## Key results
 
 Scored on a time-based holdout of the last 16 days of training data (2017-07-31 to 2017-08-15, 28,512 rows):
@@ -45,6 +63,8 @@ CSV → PostgreSQL (Docker) → SQL quality checks → SQL feature view
 | Model, metrics, write-back, Kaggle submission | `notebooks/forecast.ipynb` |
 | Error monitoring | `sql/40_monitoring.sql` |
 | README figures | `scripts/make_figures.py` |
+| Synthetic demo data | `scripts/make_sample_data.py` |
+| Run everything | `Makefile` |
 
 All features (lags, rolling means, holiday flags, forward-filled oil price) are computed in SQL.
 Python only reads `features`, fits the model, and writes predictions back.
@@ -201,6 +221,10 @@ and day type, always next to the baseline's error for the same slice.
 ![Error by family](docs/img/04_error_by_family.png)
 
 ## How to run
+
+With the real data: do steps 1–2, then `make full` runs steps 3–5 plus the analysis and monitoring queries. It keeps
+tables that are already loaded, but replaces `forecast_results` and `outputs/submission.csv`. The executed notebook
+goes to `outputs/forecast_run.ipynb`. Steps 3–6 below are the manual equivalent.
 
 1. Accept the competition rules on Kaggle, then download the data into `data/raw`:
    ```bash
