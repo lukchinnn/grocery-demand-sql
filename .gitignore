@@ -1,3 +1,5 @@
 .env
 data/raw/
+data/sample/
 outputs/
+.venv/
