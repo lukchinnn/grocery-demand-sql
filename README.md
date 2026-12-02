@@ -1,5 +1,7 @@
 # Grocery Demand Forecasting on PostgreSQL
 
+[![pipeline](https://github.com/lukchinnn/grocery-demand-sql/actions/workflows/pipeline.yml/badge.svg)](https://github.com/lukchinnn/grocery-demand-sql/actions/workflows/pipeline.yml)
+
 Forecasting 16 days of daily sales for 1,782 store × product-family series
 (54 stores, Corporación Favorita, Ecuador) with a SQL-first pipeline.
 
@@ -21,7 +23,11 @@ Needs Docker with Compose v2, `make`, and Python 3.10–3.13 with `venv`. The de
 
 The generator ([`scripts/make_sample_data.py`](scripts/make_sample_data.py)) plants the same kinds of problems as
 the real data: missing 25 December, a late-opening store, missing oil prices, an unrecorded family and missing
-promotions. Analyses that need 2014–early 2015 data (store growth, the 2015 earthquake comparison) return empty
+promotions. GitHub Actions runs `make demo` on every push ([`.github/workflows/pipeline.yml`](.github/workflows/pipeline.yml)):
+it fails if any SQL statement or notebook cell errors. The badge shows that the pipeline runs end to end on demo
+data, not that the forecasts are accurate.
+
+Analyses that need 2014–early 2015 data (store growth, the 2015 earthquake comparison) return empty
 or `NULL` results in the demo.
 
 ## Key results

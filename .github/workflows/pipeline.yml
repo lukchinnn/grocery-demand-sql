@@ -1,0 +1,61 @@
+# Runs the whole pipeline on synthetic demo data: Postgres -> every SQL file -> notebook -> monitoring.
+# A failing SQL statement (ON_ERROR_STOP) or notebook cell fails the run.
+name: pipeline
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Run pipeline on demo data
+        run: make demo
+
+      - name: Check outputs
+        run: |
+          test -s outputs/demo/forecast_run.ipynb
+          rows=$(($(wc -l < outputs/demo/submission.csv) - 1))
+          expected=$(($(wc -l < data/sample/test.csv) - 1))
+          echo "submission rows: $rows (expected $expected)"
+          test "$rows" -eq "$expected"
+          # every code cell ran and none produced an error
+          python - <<'PY'
+          import json
+          nb = json.load(open("outputs/demo/forecast_run.ipynb"))
+          code = [c for c in nb["cells"] if c["cell_type"] == "code"]
+          assert all(c.get("execution_count") for c in code), "a code cell did not run"
+          errors = [o for c in code for o in c.get("outputs", []) if o.get("output_type") == "error"]
+          assert not errors, errors[0]["ename"]
+          print(f"{len(code)} code cells ran without errors")
+          PY
+
+      - name: Upload executed notebook
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-results
+          path: outputs/demo/
+          if-no-files-found: ignore
+
+      - name: Stop database
+        if: always()
+        run: make demo-down
