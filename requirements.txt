@@ -4,4 +4,5 @@ scikit-learn==1.7.2
 matplotlib==3.10.9
 SQLAlchemy==2.0.54
 psycopg[binary]==3.3.9
-jupyter
+nbconvert==7.17.2
+ipykernel==7.3.0

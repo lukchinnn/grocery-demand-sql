@@ -49,16 +49,7 @@ to one row per date before the join.
 | Holdout → baselines → model → metrics → write results to the DB → Kaggle submission file | `notebooks/forecast.ipynb` |
 | Error monitoring | `sql/50_monitoring.sql` |
 
-Results on the holdout (the last 16 days of training data: 2017-07-31 to 2017-08-15):
-
-| | RMSLE | MAE |
-|---|---|---|
-| Baseline `lag_21` | 0.633 | 92.7 |
-| Baseline `mean_16_43` (best baseline) | 0.550 | 99.0 |
-| **HistGradientBoosting (`log1p`)** | **0.399** | **69.8** |
-
-The model beats the best baseline by **27%** (RMSLE). Kaggle leaderboard score: **0.41865**.
-All predictions are stored in the `forecast_results` table.
+Results, the Kaggle score and the error analysis are in the [README](../README.md#results).
 
 ```bash
 docker compose exec -T db psql -U grocery -d grocery -f /sql/40_test_table.sql

@@ -8,11 +8,12 @@
 -- ---------------------------------------------------------------------
 -- 1. Row count and date range of each table
 --    Trustworthy if: all tables cover the same period and row counts match the CSV files
---    (rows > distinct_rows means duplicate rows, e.g. COPY was run twice)
+--    (rows > distinct_rows means duplicate rows, e.g. COPY was run twice;
+--     sales is compared on (date, store_nbr, family), because its id is always unique)
 -- ---------------------------------------------------------------------
 \echo '== 1. row count & date range =='
 SELECT 'sales' AS table_name, count(*) AS rows,
-       (SELECT count(*) FROM (SELECT DISTINCT * FROM sales) d) AS distinct_rows,
+       (SELECT count(*) FROM (SELECT DISTINCT date, store_nbr, family FROM sales) d) AS distinct_rows,
        min(date) AS first_date, max(date) AS last_date
 FROM sales
 UNION ALL
