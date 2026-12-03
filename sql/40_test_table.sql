@@ -1,6 +1,6 @@
 -- =====================================================================
--- 40 | ตาราง test (16 วันถัดจากวันสุดท้ายของ train: 2017-08-16 .. 2017-08-31)
--- ไม่มีคอลัมน์ sales เพราะเป็นสิ่งที่ต้องทำนาย ใช้ตอนสร้าง feature ของแถว test และส่ง Kaggle
+-- 40 | test table (16 days after the last training day: 2017-08-16 .. 2017-08-31)
+-- No sales column, since that is what we predict. Used to build features for test rows and for the Kaggle submission
 -- =====================================================================
 CREATE TABLE IF NOT EXISTS test (
     id          BIGINT PRIMARY KEY,

@@ -1,12 +1,12 @@
 -- =====================================================================
--- 22 | วันไหนในสัปดาห์ขายดีที่สุด และแต่ละประเภทสาขาเหมือนกันไหม
--- เทคนิค: EXTRACT(DOW) + conditional aggregation
+-- 22 | Which weekday sells most, and is it the same for every store type?
+-- Technique: EXTRACT(DOW) + conditional aggregation
 -- =====================================================================
--- 1) รวมยอดเป็น 1 แถวต่อสาขาต่อวัน แล้วตัดช่วงก่อนสาขาเปิด (ยอด 0 ช่วงแรก) ออก ไม่งั้นค่าเฉลี่ยจะต่ำเกินจริง
--- 2) EXTRACT(DOW FROM date) ได้ 0=อาทิตย์ ... 6=เสาร์
--- 3) conditional aggregation: AVG(...) FILTER (WHERE dow = n) แตก 7 วันออกเป็น 7 คอลัมน์ (pivot)
--- 4) หารด้วยค่าเฉลี่ยทั้งสัปดาห์ของประเภทนั้น -> index (1.00 = เท่าค่าเฉลี่ย)
---    ทำให้เทียบ "รูปแบบ" ข้ามประเภทได้ แม้ขนาดสาขาต่างกัน
+-- 1) One row per store per day, excluding the period before each store opened (zero sales), which would drag averages down
+-- 2) EXTRACT(DOW FROM date) gives 0=Sunday ... 6=Saturday
+-- 3) Conditional aggregation: AVG(...) FILTER (WHERE dow = n) pivots 7 days into 7 columns
+-- 4) Divide by the type's weekly average -> index (1.00 = average)
+--    This compares the weekly pattern across types even though store sizes differ
 
 WITH store_day AS (
     SELECT store_nbr, date, sum(sales) AS day_sales
@@ -37,5 +37,5 @@ SELECT store_type,
        round((avg(day_sales) FILTER (WHERE dow = 0) / avg(day_sales))::numeric, 2) AS sun,
        round(avg(day_sales)::numeric, 0)                                            AS avg_daily_sales
 FROM d
-GROUP BY ROLLUP (store_type)          -- แถวสุดท้าย (store_type = NULL) = ทุกประเภทรวมกัน
+GROUP BY ROLLUP (store_type)          -- last row (store_type = NULL) = all types combined
 ORDER BY store_type NULLS LAST;

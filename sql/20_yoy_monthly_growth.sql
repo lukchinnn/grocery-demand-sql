@@ -1,15 +1,15 @@
 -- =====================================================================
--- 20 | ยอดขายรายเดือนโตขึ้นกี่ % เทียบกับปีก่อน (YoY)
--- เทคนิค: DATE_TRUNC + LAG(..., 12)
+-- 20 | Monthly sales growth vs. the same month last year (YoY)
+-- Technique: DATE_TRUNC + LAG(..., 12)
 -- =====================================================================
--- 1) DATE_TRUNC('month', date) ปัดทุกวันให้เป็นวันที่ 1 ของเดือน แล้ว SUM ได้ยอดรายเดือน
--- 2) LAG(total_sales, 12) ดึงยอดของแถวที่อยู่ก่อนหน้า 12 แถว = เดือนเดียวกันของปีก่อน
---    ใช้ได้เพราะข้อมูลมีครบทุกเดือนไม่ขาด (เช็กแล้วใน 10_quality_checks.sql)
--- 3) เดือนล่าสุด (2017-08) มีข้อมูลแค่ 15 วัน จึงทำเครื่องหมาย is_partial ไว้ อย่าเอาไปเทียบตรง ๆ
--- หมายเหตุ:
---   * ยอดรวมโตส่วนหนึ่งเพราะมีสาขาเปิดใหม่ระหว่างทาง (ดู 10_quality_checks ข้อ 3)
---   * ปี 2014 - กลางปี 2015 หลายหมวด (PRODUCE, BEVERAGES, HOME CARE ฯลฯ) ไม่ได้บันทึกยอดบางเดือน
---     ทำให้ YoY ช่วง 2014-2016 แกว่ง +80% / -20% ซึ่งไม่ใช่การเติบโตจริง (ดู 10_quality_checks ข้อ 6)
+-- 1) DATE_TRUNC('month', date) maps every day to the 1st of its month, then SUM gives monthly sales
+-- 2) LAG(total_sales, 12) takes the row 12 rows earlier = the same month last year
+--    This works because no month is missing (checked in 10_quality_checks.sql)
+-- 3) The last month (2017-08) has only 15 days, so it is flagged is_partial. Do not compare it directly
+-- Notes:
+--   * Part of the growth comes from stores opening during the period (see 10_quality_checks check 3)
+--   * From 2014 to mid-2015 several families (PRODUCE, BEVERAGES, HOME CARE, ...) have unrecorded sales in some months,
+--     so YoY in 2014-2016 swings by +80% / -20%, which is not real growth (see 10_quality_checks check 6)
 
 WITH monthly AS (
     SELECT date_trunc('month', date)::date AS month,
@@ -23,7 +23,7 @@ SELECT month,
        round(lag(total_sales, 12) OVER (ORDER BY month)::numeric, 0) AS same_month_last_year,
        round((100.0 * (total_sales / lag(total_sales, 12) OVER (ORDER BY month) - 1))::numeric, 1)
                                                                      AS yoy_growth_pct,
-       days_in_data < extract(day FROM (month + interval '1 month - 1 day')) - 1  -- -1 เผื่อ 25 ธ.ค. ที่ไม่มีข้อมูล
+       days_in_data < extract(day FROM (month + interval '1 month - 1 day')) - 1  -- -1 allows for 25 Dec, which has no data
                                                                      AS is_partial
 FROM monthly
 ORDER BY month;

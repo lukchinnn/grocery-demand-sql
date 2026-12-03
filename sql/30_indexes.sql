@@ -1,10 +1,10 @@
 -- =====================================================================
--- 30 | Index สำหรับ query แบบ "สาขา X หมวด Y ช่วงวันที่ Z"
--- ผลวัดก่อน/หลัง ดู docs/performance.md
+-- 30 | Index for queries of the form "store X, family Y, date range Z"
+-- Before/after measurements: docs/performance.md
 -- =====================================================================
--- ลำดับคอลัมน์: คอลัมน์ที่กรองด้วย "=" ไว้หน้า (store_nbr, family)  คอลัมน์ที่กรองด้วย "ช่วง" ไว้ท้าย (date)
--- index (date, store_nbr, family) ที่มากับ UNIQUE constraint อยู่แล้ว ใช้ได้ไม่ดีกับ query นี้
--- เพราะต้องไล่อ่านทุกแถวของปี 2016 ใน index ก่อนแล้วค่อยกรองสาขา/หมวด
+-- Column order: equality-filtered columns first (store_nbr, family), the range-filtered column last (date)
+-- The (date, store_nbr, family) index that comes with the UNIQUE constraint works poorly for this query
+-- because it has to scan every 2016 entry in the index before filtering by store and family
 CREATE INDEX IF NOT EXISTS idx_sales_store_family_date
     ON sales (store_nbr, family, date);
 

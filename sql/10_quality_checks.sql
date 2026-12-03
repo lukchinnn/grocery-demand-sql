@@ -1,14 +1,14 @@
 -- =====================================================================
 -- 10_quality_checks.sql
--- ทุก query ในไฟล์นี้ตอบคำถามเดียว: "ข้อมูลนี้เชื่อได้ไหม"
--- รัน:  docker exec -i grocery-demand-sql-db-1 psql -U grocery -d grocery < sql/10_quality_checks.sql
+-- Every query in this file answers one question: can this data be trusted?
+-- Run:  docker compose exec -T db psql -U grocery -d grocery -f /sql/10_quality_checks.sql
 -- =====================================================================
 
 
 -- ---------------------------------------------------------------------
--- 1. จำนวนแถวและช่วงวันที่ของแต่ละตาราง
---    เชื่อได้ไหม: ทุกตารางควรครอบคลุมช่วงเวลาเดียวกัน และจำนวนแถวต้องตรงกับไฟล์ CSV
---    (ถ้า rows > distinct_rows แปลว่ามีแถวซ้ำ เช่นเผลอรัน COPY สองรอบ)
+-- 1. Row count and date range of each table
+--    Trustworthy if: all tables cover the same period and row counts match the CSV files
+--    (rows > distinct_rows means duplicate rows, e.g. COPY was run twice)
 -- ---------------------------------------------------------------------
 \echo '== 1. row count & date range =='
 SELECT 'sales' AS table_name, count(*) AS rows,
@@ -33,15 +33,15 @@ FROM holidays_events
 UNION ALL
 SELECT 'stores', count(*),
        (SELECT count(*) FROM (SELECT DISTINCT * FROM stores) d),
-       NULL, NULL                                   -- ตาราง stores ไม่มีคอลัมน์วันที่
+       NULL, NULL                                   -- stores has no date column
 FROM stores
 ORDER BY table_name;
 
 
 -- ---------------------------------------------------------------------
--- 2. วันที่ขาดหายในยอดขาย
---    สร้างปฏิทินครบทุกวันด้วย generate_series แล้ว LEFT JOIN กับ sales
---    วันที่ไหน join ไม่เจอ (s.date IS NULL) = ไม่มีข้อมูลเลยทั้งวัน
+-- 2. Missing dates in sales
+--    Build a complete calendar with generate_series, then LEFT JOIN sales
+--    Dates with no match (s.date IS NULL) have no data at all
 -- ---------------------------------------------------------------------
 \echo '== 2a. dates with no sales rows at all =='
 WITH calendar AS (
@@ -70,20 +70,20 @@ WITH christmas AS (
     ) AS y
 )
 SELECT c.date,
-       count(s.id)                 AS sales_rows,     -- 0 = ไม่มีข้อมูล
+       count(s.id)                 AS sales_rows,     -- 0 = no data
        count(s.id) > 0             AS has_data
 FROM christmas c
 LEFT JOIN sales s ON s.date = c.date
-WHERE c.date <= (SELECT max(date) FROM sales)         -- ปีสุดท้ายข้อมูลจบก่อนธันวาคม
+WHERE c.date <= (SELECT max(date) FROM sales)         -- the last year ends before December
 GROUP BY c.date
 ORDER BY c.date;
 
 
 -- ---------------------------------------------------------------------
--- 3. สาขาที่เปิดทีหลัง
---    รวมยอดขายทุกหมวดต่อสาขาต่อวัน -> หาวันแรกที่ยอดรวม > 0
---    ถ้าวันแรกนั้นช้ากว่าวันเริ่มของ dataset หลายเดือน แปลว่าช่วงก่อนหน้าเป็น 0 ทั้งหมด
---    (สาขายังไม่เปิด ไม่ใช่ "ขายไม่ได้") ควรตัดช่วงนี้ออกก่อนเทรนโมเดล
+-- 3. Stores that opened late
+--    Total all families per store per day -> find the first day with total > 0
+--    If that day is months after the dataset starts, everything before it is 0
+--    (the store was not open yet, not "sold nothing"). Exclude this period before training
 -- ---------------------------------------------------------------------
 \echo '== 3. stores with a long all-zero period at the start =='
 WITH daily_store AS (
@@ -105,16 +105,16 @@ SELECT f.store_nbr,
        round((f.first_sale_date - (SELECT min(date) FROM sales)) / 30.0, 1) AS zero_months
 FROM first_sale f
 JOIN stores st USING (store_nbr)
-WHERE f.first_sale_date - (SELECT min(date) FROM sales) > 60   -- ศูนย์ติดกันเกิน ~2 เดือน
+WHERE f.first_sale_date - (SELECT min(date) FROM sales) > 60   -- zeros for more than ~2 months
 ORDER BY zero_days DESC;
 
 
 -- ---------------------------------------------------------------------
--- 4. ราคาน้ำมันที่หายไป
---    แยกสองแบบ:
---      (a) มีแถวแต่ dcoilwtico เป็น NULL
---      (b) ไม่มีแถวเลย  -> สร้างปฏิทินแล้ว LEFT JOIN หาวันที่ไม่เจอ
---    แบบ (b) ส่วนใหญ่เป็นเสาร์-อาทิตย์ (ตลาดน้ำมันปิด) จึงแยกนับตามวันธรรมดา/สุดสัปดาห์
+-- 4. Missing oil prices
+--    Two kinds:
+--      (a) the row exists but dcoilwtico is NULL
+--      (b) no row at all  -> build a calendar and LEFT JOIN to find missing dates
+--    Most of (b) are weekends (oil market closed), so count weekdays and weekends separately
 -- ---------------------------------------------------------------------
 \echo '== 4. missing oil prices =='
 WITH calendar AS (
@@ -146,11 +146,11 @@ ORDER BY status;
 
 
 -- ---------------------------------------------------------------------
--- 5. ยอดขายติดลบ / onpromotion เกินจริง
---    5a: ค่าที่เป็นไปไม่ได้เลย -> sales < 0, onpromotion < 0
---    5b: onpromotion = จำนวนสินค้าในหมวดที่ลดราคา ดูค่าสูงสุดเทียบ p99 ต่อหมวด
---        ถ้า max สูงกว่า p99 หลายเท่า = ค่าโดดที่ควรตรวจ
---    5c: มีโปรโมชันแต่ขายได้ 0 (ไม่ผิดเสมอไป แต่ถ้าเยอะผิดปกติอาจเป็นข้อมูลโปรฯ ที่ไม่จริง)
+-- 5. Negative sales / implausible onpromotion
+--    5a: impossible values -> sales < 0, onpromotion < 0
+--    5b: onpromotion = number of items on promotion in the family. Compare the max with p99 per family
+--        max many times above p99 = an outlier worth checking
+--    5c: on promotion but zero sales (not always wrong, but a high share may mean bad promotion data)
 -- ---------------------------------------------------------------------
 \echo '== 5a. impossible values =='
 SELECT count(*) FILTER (WHERE sales < 0)        AS negative_sales,
@@ -180,11 +180,11 @@ WHERE onpromotion > 0;
 
 
 -- ---------------------------------------------------------------------
--- 6. หมวดสินค้าที่ "ไม่ได้บันทึกยอด" ทั้งประเทศเป็นช่วงยาว
---    รวมยอดทุกสาขาต่อหมวดต่อวัน ถ้าได้ 0 พร้อมกันทั้ง 54 สาขา หลังจากหมวดนั้นเคยมียอดแล้ว
---    แทบเป็นไปไม่ได้ที่ไม่มีใครซื้อเลย -> น่าจะเป็นข้อมูลไม่ได้บันทึก (missing) ไม่ใช่ยอด 0 จริง
---    ตัดวันที่ 1 ม.ค. ออก (ร้านส่วนใหญ่ปิดจริง)
---    ผลกระทบ: YoY ปี 2014-2015 ใน 20_yoy_monthly_growth.sql แกว่งผิดปกติเพราะเรื่องนี้
+-- 6. Families with long nationwide "unrecorded" periods
+--    Total sales per family per day across all stores. If all 54 stores are 0 after the family has sold before,
+--    it is almost impossible that nobody bought anything -> likely unrecorded (missing), not real zero sales
+--    1 Jan is excluded (most stores really are closed)
+--    Impact: YoY for 2014-2015 in 20_yoy_monthly_growth.sql swings abnormally because of this
 -- ---------------------------------------------------------------------
 \echo '== 6. families with nationwide zero-sales days (likely unrecorded) =='
 WITH family_day AS (

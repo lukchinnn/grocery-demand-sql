@@ -1,21 +1,21 @@
 -- =====================================================================
--- 26 | ราคาน้ำมันสัมพันธ์กับยอดขายไหม
--- เทคนิค: forward-fill ใน SQL + CORR()
+-- 26 | Is the oil price related to sales?
+-- Technique: forward-fill in SQL + CORR()
 -- =====================================================================
--- ปัญหา: oil ไม่มีแถวเสาร์-อาทิตย์ (486 วัน) และมีราคา NULL อีก 43 วัน (ดู 10_quality_checks ข้อ 4)
+-- Problem: oil has no weekend rows (486 days) and 43 more days with a NULL price (see 10_quality_checks check 4)
 --
--- forward-fill ทำ 3 ขั้น:
--- 1) generate_series สร้างปฏิทินครบทุกวัน แล้ว LEFT JOIN oil -> วันที่ไม่มีแถวจะได้ NULL เหมือนกัน
--- 2) COUNT(dcoilwtico) OVER (ORDER BY date) นับเฉพาะค่าที่ไม่ NULL แบบสะสม
---    ค่านี้จะเพิ่มขึ้นเฉพาะวันที่มีราคา -> วันที่ NULL ที่ตามหลังจะได้เลขกลุ่มเดียวกับวันที่มีราคาล่าสุด
--- 3) MAX(dcoilwtico) OVER (PARTITION BY grp) ในแต่ละกลุ่มมีราคาเดียว -> กระจายราคาให้ทั้งกลุ่ม
--- (PostgreSQL ไม่รองรับ IGNORE NULLS ใน LAST_VALUE จึงใช้เทคนิคนี้แทน)
--- วันแรก 2013-01-01 ราคาเป็น NULL และไม่มีวันก่อนหน้าให้เติม จึงยังเป็น NULL (CORR ข้ามแถว NULL ให้เอง)
+-- Forward-fill in 3 steps:
+-- 1) generate_series builds a complete calendar, then LEFT JOIN oil -> days without a row also become NULL
+-- 2) COUNT(dcoilwtico) OVER (ORDER BY date) is a running count of non-NULL values
+--    It only increases on days with a price -> following NULL days share the group number of the last priced day
+-- 3) MAX(dcoilwtico) OVER (PARTITION BY grp): each group has one price -> spread it to the whole group
+-- (PostgreSQL does not support IGNORE NULLS in LAST_VALUE, hence this technique)
+-- The first day, 2013-01-01, is NULL with nothing before it to fill from, so it stays NULL (CORR skips NULL rows)
 --
--- CORR(x, y) = Pearson correlation  -1 ถึง 1
--- ข้อควรระวัง: ทั้งราคาน้ำมันและยอดขายมี trend (น้ำมันร่วงปี 2014, ยอดขายโตต่อเนื่อง)
--- ค่า corr ระดับ "ค่าจริง" จึงติดลบแรงได้โดยไม่ได้มีความสัมพันธ์จริง (spurious correlation)
--- จึงคำนวณ corr ของ "การเปลี่ยนแปลงเดือนต่อเดือน" ด้วย ซึ่งตัด trend ออกแล้ว
+-- CORR(x, y) = Pearson correlation, -1 to 1
+-- Caution: both oil price and sales trend (oil fell in 2014, sales grew steadily)
+-- so the correlation of levels can be strongly negative without a real relationship (spurious correlation).
+-- The correlation of month-over-month changes is computed too, which removes the trend
 
 WITH calendar AS (
     SELECT d::date AS date

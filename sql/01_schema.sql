@@ -13,7 +13,7 @@ CREATE TABLE sales (
     family      TEXT NOT NULL,
     sales       DOUBLE PRECISION NOT NULL,
     onpromotion INTEGER NOT NULL,
-    UNIQUE (date, store_nbr, family)   -- 1 แถวต่อวัน ต่อสาขา ต่อหมวด
+    UNIQUE (date, store_nbr, family)   -- one row per day, store and family
 );
 
 CREATE TABLE transactions (
@@ -25,7 +25,7 @@ CREATE TABLE transactions (
 
 CREATE TABLE oil (
     date       DATE PRIMARY KEY,
-    dcoilwtico DOUBLE PRECISION          -- อนุญาตให้เป็น NULL เพราะบางวันไม่มีราคา
+    dcoilwtico DOUBLE PRECISION          -- nullable: some days have no price
 );
 
 CREATE TABLE holidays_events (
@@ -35,5 +35,5 @@ CREATE TABLE holidays_events (
     locale_name TEXT NOT NULL,
     description TEXT NOT NULL,
     transferred BOOLEAN NOT NULL,
-    PRIMARY KEY (date, locale_name, description)  -- 1 วันมีได้หลายเทศกาล จึงใช้ date อย่างเดียวไม่ได้
+    PRIMARY KEY (date, locale_name, description)  -- one date can have several events, so date alone is not unique
 );

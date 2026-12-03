@@ -1,28 +1,28 @@
 -- =====================================================================
--- 40_monitoring.sql | Monitoring ผลพยากรณ์ด้วย SQL
--- คำถาม: error สูงที่ (1) หมวดไหน (2) สาขาประเภทไหน (3) ในวันหยุดหรือไม่
--- ใช้ผล holdout (split = 'holdout', 2017-07-31 .. 2017-08-15) เพราะมียอดขายจริงให้เทียบ
--- ที่มา: forecast_results เขียนจาก notebooks/forecast.ipynb
--- รัน:  docker exec -i grocery-demand-sql-db-1 psql -U grocery -d grocery < sql/40_monitoring.sql
+-- 50_monitoring.sql | Monitoring forecast error with SQL
+-- Question: where is error high? (1) which family (2) which store type (3) on holidays or not
+-- Uses the holdout (split = 'holdout', 2017-07-31 .. 2017-08-15) because it has actual sales to compare
+-- Source: forecast_results, written by notebooks/forecast.ipynb
+-- Run:  docker compose exec -T db psql -U grocery -d grocery -f /sql/50_monitoring.sql
 -- =====================================================================
 --
--- Metric ที่ใช้ทุก query
---   rmsle    = sqrt(avg( (ln(1+pred) - ln(1+actual))^2 ))   error แบบ "สัดส่วน" (metric ของ Kaggle)
---   mae      = avg(|pred - actual|)                            error เป็น "จำนวนชิ้น"
---   bias_pct = sum(pred - actual) / sum(actual)                บวก = ทายเกิน, ลบ = ทายขาด
---   rmsle_baseline = RMSLE ของ baseline mean_16_43 ในกลุ่มเดียวกัน
---     ถ้าโมเดลแพ้ baseline ในกลุ่มไหน แปลว่ากลุ่มนั้นโมเดลเรียนผิดทาง ไม่ใช่แค่ "ทายยาก"
+-- Metrics used in every query
+--   rmsle    = sqrt(avg( (ln(1+pred) - ln(1+actual))^2 ))   relative error (the Kaggle metric)
+--   mae      = avg(|pred - actual|)                            error in units
+--   bias_pct = sum(pred - actual) / sum(actual)                positive = over-forecast, negative = under-forecast
+--   rmsle_baseline = RMSLE of the mean_16_43 baseline on the same slice
+--     If the model loses to the baseline on a slice, it learned something wrong there, not just "hard to predict"
 -- =====================================================================
 
 
 -- ---------------------------------------------------------------------
--- VIEW ฐาน: 1 แถว = 1 สาขา x 1 หมวด x 1 วัน พร้อม error และประเภทวันหยุด
--- JOIN stores เพื่อเอา type / city / state ของสาขา
--- วันหยุดใช้กติกาเดียวกับ 41_features_view.sql:
---   * transferred = TRUE  -> วันนั้นถูกย้ายไปหยุดวันอื่น = วันปกติ
---     (ใน holdout: 2017-08-10 Primer Grito de Independencia ถูกย้ายไปหยุด 2017-08-11)
---   * Local / Regional นับเฉพาะสาขาที่อยู่ในเมือง/จังหวัดนั้น
---   * ใช้ EXISTS ไม่ JOIN ตรง ๆ เพื่อไม่ให้แถวซ้ำในวันที่มีหลายเหตุการณ์
+-- Base VIEW: 1 row = 1 store x 1 family x 1 day, with errors and holiday type
+-- JOIN stores for the store's type / city / state
+-- Holidays follow the same rules as 41_features_view.sql:
+--   * transferred = TRUE  -> the holiday was moved to another day = a normal day
+--     (in the holdout: 2017-08-10 Primer Grito de Independencia was moved to 2017-08-11)
+--   * Local / Regional count only for stores in that city / province
+--   * EXISTS instead of a plain JOIN, so rows are not duplicated on dates with several events
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE VIEW forecast_errors AS
 WITH holiday AS (
@@ -59,7 +59,7 @@ WHERE f.split = 'holdout';
 
 
 -- ---------------------------------------------------------------------
--- 0. ภาพรวม (ไว้เป็นเส้นอ้างอิงของทุกตารางด้านล่าง)
+-- 0. Overall (the reference line for every table below)
 -- ---------------------------------------------------------------------
 \echo '== 0. overall =='
 SELECT count(*)                                              AS rows,
@@ -71,10 +71,10 @@ FROM forecast_errors;
 
 
 -- ---------------------------------------------------------------------
--- 1. Error ตามหมวดสินค้า
---    เรียงด้วย RMSLE (สัดส่วน) แต่แสดง MAE และส่วนแบ่ง error คู่กัน เพราะสองตัวนี้ชี้คนละเรื่อง:
---      RMSLE สูง = ทายผิดมากเมื่อเทียบกับขนาดยอด (มักเป็นหมวดยอดน้อย ผันผวน)
---      share_of_abs_error สูง = หมวดที่ทำให้ "ของขาด/ของล้น" เป็นจำนวนชิ้นมากที่สุดในทางธุรกิจ
+-- 1. Error by product family
+--    Sorted by RMSLE (relative), with MAE and share of error alongside, because they say different things:
+--      high RMSLE = large error relative to volume (often small, volatile families)
+--      high share_of_abs_error = the families causing the most units of stock-outs / overstock
 -- ---------------------------------------------------------------------
 \echo '== 1. error by family (top 10 by RMSLE) =='
 SELECT family,
@@ -101,8 +101,8 @@ LIMIT 5;
 
 
 -- ---------------------------------------------------------------------
--- 2. Error ตามประเภทสาขา (stores.type A-E)
---    avg_daily_sales_per_series บอกขนาดสาขา เพื่อดูว่า error สัมพันธ์กับขนาดไหม
+-- 2. Error by store type (stores.type A-E)
+--    avg_daily_sales_per_series shows store size, to see whether error relates to size
 -- ---------------------------------------------------------------------
 \echo '== 2. error by store type =='
 SELECT store_type,
@@ -128,9 +128,9 @@ LIMIT 5;
 
 
 -- ---------------------------------------------------------------------
--- 3. Error ในวันหยุดเทียบวันปกติ
---    ⚠ holdout มีแค่ 16 วัน: วันหยุดระดับประเทศ 1 วัน (08-11) และวันหยุดท้องถิ่น
---    แค่ 2 วันในบางสาขา -> ตัวอย่างน้อย อ่านเป็น "สัญญาณ" ไม่ใช่ข้อสรุป
+-- 3. Error on holidays vs. normal days
+--    Warning: the holdout has only 16 days: 1 national holiday (08-11) and local holidays
+--    on 2 days in a few stores -> few samples; read as a signal, not a conclusion
 -- ---------------------------------------------------------------------
 \echo '== 3. error by day kind =='
 SELECT day_kind,
@@ -145,8 +145,8 @@ FROM forecast_errors
 GROUP BY day_kind
 ORDER BY rmsle DESC;
 
--- 3b. error รายวัน: ดูว่าวันหยุดโดดออกมาจากวันอื่นจริงไหม
---     และเช็กกติกา transferred: 08-10 (ถูกย้าย = วันปกติ) vs 08-11 (วันหยุดจริง)
+-- 3b. Error by date: does the holiday really stand out from other days?
+--     Also checks the transferred rule: 08-10 (moved = normal day) vs 08-11 (actual holiday)
 \echo '== 3b. error by date =='
 SELECT date,
        to_char(date, 'Dy')                                             AS dow,
@@ -160,8 +160,8 @@ ORDER BY date;
 
 
 -- ---------------------------------------------------------------------
--- 4. รวมสามมิติ: กลุ่ม (ประเภทสาขา x หมวด) ที่แย่ที่สุด
---    ตัดกลุ่มที่ยอดขายรวมน้อยมากออก (< 100 ชิ้นใน 16 วัน) เพราะ RMSLE ของกลุ่มเล็กแกว่งง่าย
+-- 4. Three dimensions combined: worst (store type x family) groups
+--    Groups with very low total sales (< 100 units in 16 days) are excluded because RMSLE of small groups swings easily
 -- ---------------------------------------------------------------------
 \echo '== 4. worst store type x family (min 100 units sold) =='
 SELECT store_type,

@@ -1,18 +1,18 @@
 -- =====================================================================
--- 23 | วันหยุดระดับประเทศทำให้ยอดขายเปลี่ยนไปเท่าไร
--- เทคนิค: JOIN holidays โดยจัดการ transferred ให้ถูก
+-- 23 | How much do national holidays change sales?
+-- Technique: JOIN holidays with correct handling of transferred
 -- =====================================================================
--- กติกาจากหน้าข้อมูล Kaggle:
---   * type='Holiday' ที่ transferred = TRUE  -> รัฐย้ายวันหยุดไปวันอื่นแล้ว วันนี้เป็น "วันปกติ" ห้ามนับ
---   * type='Transfer'                        -> วันที่ถูกย้ายมาหยุดจริง ต้องนับ
---   * type='Bridge' / 'Additional'           -> วันหยุดเพิ่ม นับ
---   * type='Work Day'                        -> วันเสาร์ที่ต้องมาทำงานชดเชย ไม่ใช่วันหยุด
---   * type='Event'                           -> เหตุการณ์ (เช่น แผ่นดินไหว ฟุตบอลโลก) ไม่ใช่วันหยุด
---   * ใช้เฉพาะ locale = 'National' (วันหยุดเมือง/จังหวัดไม่กระทบทุกสาขา)
+-- Rules from the Kaggle data description:
+--   * type='Holiday' with transferred = TRUE -> moved to another day; this day is a normal day, do not count
+--   * type='Transfer'                        -> the day the holiday was moved to; count it
+--   * type='Bridge' / 'Additional'           -> extra days off; count them
+--   * type='Work Day'                        -> a Saturday worked to make up for a bridge day; not a holiday
+--   * type='Event'                           -> an event (e.g. earthquake, World Cup); not a holiday
+--   * Only locale = 'National' (city/province holidays do not affect every store)
 --
--- วิธีวัดผล: เทียบยอดรวมของวันหยุด กับค่าเฉลี่ย "วันเดียวกันในสัปดาห์" ที่ไม่ใช่วันหยุด
--- ในช่วง ±28 วัน (ตัดผลของวันในสัปดาห์และฤดูกาลออก) -> lift_pct
--- ใช้ EXISTS / DISTINCT แทน JOIN ตรง ๆ เพื่อไม่ให้แถวยอดขายถูกนับซ้ำในวันที่มีหลายเหตุการณ์
+-- Measure: compare a holiday's total sales with the average of non-holiday days on the same weekday
+-- within +/-28 days (removes weekday and seasonal effects) -> lift_pct
+-- Use EXISTS / DISTINCT instead of a plain JOIN so sales rows are not double-counted on dates with several events
 
 WITH national_holiday AS (
     SELECT DISTINCT date,
@@ -42,9 +42,9 @@ holiday_vs_baseline AS (
               AND extract(dow FROM n.date) = extract(dow FROM h.date)
               AND n.date BETWEEN h.date - 28 AND h.date + 28) AS baseline
     FROM national_holiday h
-    JOIN daily hd ON hd.date = h.date          -- วันที่ร้านปิด (25 ธ.ค.) ไม่มีข้อมูลก็จะหลุดไปเอง
+    JOIN daily hd ON hd.date = h.date          -- days the stores were closed (25 Dec) have no data and drop out
 )
--- ผลรายเทศกาล (เฉลี่ยทุกปี)
+-- Result per holiday (averaged over all years)
 SELECT regexp_replace(description, '^(Traslado|Puente) ', '') AS holiday,
        count(*)                                                AS days,
        round(avg(100.0 * (total_sales / baseline - 1))::numeric, 1) AS avg_lift_pct
@@ -52,7 +52,7 @@ FROM holiday_vs_baseline
 GROUP BY 1
 ORDER BY avg_lift_pct DESC;
 
--- ภาพรวมทุกวันหยุดระดับประเทศ เทียบวันปกติ
+-- All national holidays vs. normal days
 WITH national_holiday AS (
     SELECT DISTINCT date
     FROM holidays_events

@@ -10,6 +10,10 @@ DB_PORT   ?= 5432
 
 # Only build .venv when it is the Python in use; a stamp file marks it complete.
 VENV := $(if $(filter .venv/bin/python,$(PY)),.venv/.ready)
+# Jupyter kernels start "python" from PATH, so put the venv first or the kernel uses another Python.
+KERNEL_PATH := $(if $(VENV),PATH="$(CURDIR)/.venv/bin:$(PATH)")
+# joblib warns (with a local path) when it cannot count physical cores; tell it instead.
+export LOKY_MAX_CPU_COUNT ?= $(shell nproc 2>/dev/null || echo 2)
 # Keep packages from the host (e.g. a sourced ROS setup) out of the run.
 unexport PYTHONPATH
 
@@ -44,8 +48,8 @@ endef
 define train_and_monitor
 	@mkdir -p $(3)
 	@$(1) $(PSQL) -q -c 'DROP VIEW IF EXISTS forecast_errors' </dev/null
-	$(2) $(PY) -m jupyter nbconvert --to notebook --execute --output-dir $(3) --output forecast_run.ipynb notebooks/forecast.ipynb
-	@$(1) $(PSQL) -f /sql/40_monitoring.sql </dev/null
+	$(2) $(KERNEL_PATH) $(PY) -m jupyter nbconvert --to notebook --execute --output-dir $(3) --output forecast_run.ipynb notebooks/forecast.ipynb
+	@$(1) $(PSQL) -f /sql/50_monitoring.sql </dev/null
 endef
 
 demo: $(VENV)

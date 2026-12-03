@@ -1,27 +1,23 @@
-# Performance: Index และ Materialized View
+# Performance: indexes and a materialized view
 
-## สรุปสั้น (ตัวเลขสำหรับ resume)
+## Summary
 
-| สิ่งที่ทำ | ก่อน | หลัง | เร็วขึ้น |
+| Change | Before | After | Speed-up |
 |---|---|---|---|
-| Composite index `(store_nbr, family, date)` บน `sales` 3 ล้านแถว | 34.8 ms (Parallel Seq Scan) | **0.145 ms** (Bitmap Index Scan) | **~240 เท่า** |
-| Materialized view ยอดขายรายวันต่อสาขา: query 22 (วันในสัปดาห์ × ประเภทสาขา) | 222 ms | **29 ms** | **~7.5 เท่า** |
-| Materialized view: quality check 3 (หาวันที่สาขาเปิด) | 138 ms | **6.8 ms** | **~20 เท่า** |
+| Composite index `(store_nbr, family, date)` on the 3M-row `sales` table | 34.8 ms (Parallel Seq Scan) | **0.145 ms** (Bitmap Index Scan) | **~240×** |
+| Materialized view of daily sales per store: query 22 (weekday × store type) | 222 ms | **29 ms** | **~7.5×** |
+| Materialized view: quality check 3 (store opening dates) | 138 ms | **6.8 ms** | **~20×** |
 
-> ตัวอย่างประโยคใน resume:
-> *"Reduced point-lookup latency on a 3M-row sales table from 34.8 ms to 0.15 ms (~240×) by designing a
-> composite B-tree index ordered by equality-then-range columns; cut analytical query time 7–20× with a
-> materialized daily store-level aggregate (3.0M → 91K rows)."*
-
-**สภาพแวดล้อมการวัด:** PostgreSQL 16.16 ใน Docker บนเครื่อง local (16 cores, RAM 14 GB, `shared_buffers = 128MB`)
-ทุกตัวเลขคือ **median ของ 9 รอบ** (MV ใช้ 7 รอบ) หลังรัน warm-up 1 รอบ (cache อุ่นแล้ว) วัดด้วย `EXPLAIN ANALYZE`
-ค่า Execution Time ก่อน `VACUUM ANALYZE sales` ทุกครั้ง แต่ละสถานการณ์ index รันใน `BEGIN ... ROLLBACK` จึงไม่กระทบ database จริง
+**Environment:** PostgreSQL 16.16 in Docker on a local machine (16 cores, 14 GB RAM, `shared_buffers = 128MB`).
+Every figure is the **median of 9 runs** (7 for the materialized view) after 1 warm-up run (warm cache), taken from
+the Execution Time of `EXPLAIN ANALYZE`. `VACUUM ANALYZE sales` was run before each scenario, and each index
+scenario ran inside `BEGIN ... ROLLBACK`, so the real database was not changed.
 
 ---
 
-## Query ที่ใช้วัด
+## Benchmark query
 
-"ยอดขายรายวันของสาขา 44 หมวด GROCERY I ปี 2016" คืนผล 365 แถว จากทั้งหมด 3,000,888 แถว (0.01%)
+"Daily sales of store 44, family GROCERY I, in 2016" returns 365 of 3,000,888 rows (0.01%).
 
 ```sql
 EXPLAIN ANALYZE
@@ -30,13 +26,13 @@ WHERE store_nbr = 44 AND family = 'GROCERY I'
   AND date BETWEEN '2016-01-01' AND '2016-12-31';
 ```
 
-> หมายเหตุ: ตาราง `sales` มี `UNIQUE (date, store_nbr, family)` อยู่แล้วตั้งแต่ใน schema ซึ่ง PostgreSQL
-> สร้าง index ลำดับ `(date, store_nbr, family)` ให้อัตโนมัติ ดังนั้นตอนวัด "ก่อนใส่ index" จึงต้อง
-> `DROP CONSTRAINT` ชั่วคราวใน transaction แล้ว `ROLLBACK` ไม่อย่างนั้นจะไม่ได้ Seq Scan
+> Note: `sales` already has `UNIQUE (date, store_nbr, family)` from the schema, and PostgreSQL automatically
+> creates an index in the order `(date, store_nbr, family)` for it. To measure "no index", the constraint was
+> dropped temporarily inside a transaction and then rolled back; otherwise there would be no Seq Scan.
 
 ---
 
-## 1. ก่อนใส่ index → Seq Scan
+## 1. No index → Seq Scan
 
 ```
 Gather  (actual time=32.732..53.358 rows=365 loops=1)
@@ -48,13 +44,13 @@ Gather  (actual time=32.732..53.358 rows=365 loops=1)
 Execution Time: 53.394 ms
 ```
 
-**Median 34.8 ms** (รอบแรกที่ต้องอ่านจาก disk 53 ms)
+**Median 34.8 ms** (53 ms on the first run, which read from disk)
 
-- ไม่มี index ให้ใช้ PostgreSQL จึงต้องอ่าน**ทุกแถว** (27,805 pages ≈ 217 MB) แล้วกรองทิ้ง
-- `Rows Removed by Filter: 1000174` × 3 workers = ทิ้งไปเกือบ 3 ล้านแถว เพื่อเก็บไว้แค่ 365 แถว
-- ใช้ 2 worker ช่วยกันอ่าน (Parallel) ก็ยังช้า เพราะงานหลักคืออ่านทั้งตาราง
+- With no usable index, PostgreSQL has to read **every row** (27,805 pages ≈ 217 MB) and filter it.
+- `Rows Removed by Filter: 1000174` × 3 workers = almost 3 million rows discarded to keep 365.
+- Two parallel workers do not help much, because the main cost is reading the whole table.
 
-## 2–3. สร้าง index `(store_nbr, family, date)` → ใช้ index
+## 2–3. Index on `(store_nbr, family, date)` → index used
 
 ```sql
 CREATE INDEX idx_sales_store_family_date ON sales (store_nbr, family, date);
@@ -71,16 +67,17 @@ Bitmap Heap Scan on sales  (actual time=0.056..0.240 rows=365 loops=1)
 Execution Time: 0.258 ms
 ```
 
-**Median 0.145 ms** เร็วขึ้น **~240 เท่า** และอ่านแค่ 369 pages แทน 27,805 (น้อยกว่า ~75 เท่า)
+**Median 0.145 ms**, **~240× faster**, reading 369 pages instead of 27,805 (~75× fewer).
 
-**ทำไมได้ Bitmap Index Scan ไม่ใช่ Index Scan:** ทั้งสองแบบคือ "ใช้ index" เหมือนกัน ต่างกันที่วิธีไปอ่านตาราง
-ข้อมูลถูกโหลดเรียงตามวันที่ ยอดขาย 365 วันของสาขา 44 จึงกระจายอยู่ใน 365 pages คนละที่ (`Heap Blocks: exact=365`)
-Bitmap scan รวบรวมตำแหน่ง page ทั้งหมดจาก index ก่อน แล้วเรียงอ่านตามลำดับบน disk ซึ่งคุ้มกว่า
-การกระโดดไปมาทีละแถวเมื่อต้องอ่านหลายร้อย pages planner จึงเลือกแบบนี้เอง
+**Why a Bitmap Index Scan rather than an Index Scan:** both use the index; they differ in how they read the table.
+The data was loaded in date order, so store 44's 365 days sit in 365 different pages (`Heap Blocks: exact=365`).
+A bitmap scan first collects all page locations from the index, then reads them in physical order, which is cheaper
+than jumping around row by row when hundreds of pages are involved. The planner chose this on its own.
 
-ขนาด index: 114 MB (ตาราง 217 MB) คือต้นทุนที่แลกมา และทำให้ `INSERT` ช้าลงเล็กน้อยเพราะต้องอัปเดต index เพิ่ม
+Index size: 114 MB (table: 217 MB). That is the cost, and `INSERT`s become slightly slower because the index has
+to be updated too.
 
-## 4. สลับลำดับคอลัมน์เป็น `(date, store_nbr, family)`
+## 4. Column order reversed: `(date, store_nbr, family)`
 
 ```
 Index Scan using idx_sales_date_store_family on sales  (actual time=0.012..9.278 rows=365 loops=1)
@@ -89,94 +86,99 @@ Index Scan using idx_sales_date_store_family on sales  (actual time=0.012..9.278
 Execution Time: 9.297 ms
 ```
 
-**Median 7.9 ms** ยังเร็วกว่าไม่มี index (~4.4 เท่า) แต่ช้ากว่าลำดับ `(store_nbr, family, date)` **~55 เท่า**
-และอ่าน 3,500 pages แทน 4 pages ใน index
+**Median 7.9 ms**: still faster than no index (~4.4×), but **~55× slower** than `(store_nbr, family, date)`,
+reading 3,500 index pages instead of 4.
 
-### ทำไมลำดับคอลัมน์มีผล
+### Why column order matters
 
-B-tree index เรียงข้อมูลตามคอลัมน์แรกก่อน ถ้าคอลัมน์แรกเท่ากันค่อยเรียงตามคอลัมน์ที่สอง และต่อไปเรื่อย ๆ
-เหมือนสมุดโทรศัพท์ที่เรียงตาม "นามสกุล → ชื่อ"
+A B-tree index sorts by the first column, then by the second column within equal first values, and so on, like a
+phone book sorted by last name, then first name.
 
-**`(store_nbr, family, date)`** แถวที่ต้องการอยู่**ติดกันเป็นก้อนเดียว** ใน index:
+With **`(store_nbr, family, date)`**, the wanted rows are **contiguous** in the index:
 
 ```
 ... | 44, GROCERY I, 2015-12-31 | 44, GROCERY I, 2016-01-01 ... 44, GROCERY I, 2016-12-31 | 44, GROCERY I, 2017-01-01 | ...
-                                 ^ กระโดดมาตรงนี้                    อ่านต่อกันจนจบ ^
+                                 ^ jump here                         read sequentially to here ^
 ```
 
-PostgreSQL กระโดดไปที่ `(44, 'GROCERY I', '2016-01-01')` ทันที แล้วอ่านต่อกัน 365 รายการ จบ
-ใช้ index แค่ 4 pages
+PostgreSQL jumps straight to `(44, 'GROCERY I', '2016-01-01')` and reads 365 consecutive entries. Done, using
+only 4 index pages.
 
-**`(date, store_nbr, family)`** แถวที่ต้องการ**กระจาย**อยู่ทั่วทั้งปี:
+With **`(date, store_nbr, family)`**, the wanted rows are **scattered** across the whole year:
 
 ```
-2016-01-01, 1, AUTOMOTIVE | ... | 2016-01-01, 44, GROCERY I ✓ | ... 1,782 รายการ/วัน ... | 2016-01-02, 1, AUTOMOTIVE | ...
+2016-01-01, 1, AUTOMOTIVE | ... | 2016-01-01, 44, GROCERY I ✓ | ... 1,782 entries per day ... | 2016-01-02, 1, AUTOMOTIVE | ...
 ```
 
-เงื่อนไข `date BETWEEN` เป็นช่วง (range) PostgreSQL จึงใช้ได้แค่จำกัดว่าเริ่มที่ 2016-01-01 และจบที่ 2016-12-31
-แต่ต้อง**ไล่อ่านทุกรายการของปี 2016** (54 สาขา × 33 หมวด × 366 วัน ≈ 650,000 รายการ) แล้วเช็ก
-`store_nbr` / `family` ทีละรายการ เก็บไว้แค่ 365 (1 ใน 1,782)
+`date BETWEEN` is a range, so PostgreSQL can only use it to set the start (2016-01-01) and end (2016-12-31).
+It then has to **scan every 2016 entry** (54 stores × 33 families × 366 days ≈ 650,000 entries) and check
+`store_nbr` / `family` on each, keeping 365 (1 in 1,782).
 
-**กฎที่ได้:** คอลัมน์ที่กรองด้วย `=` ให้ไว้**หน้า** คอลัมน์ที่กรองด้วย**ช่วง** (`BETWEEN`, `<`, `>`) ให้ไว้**ท้าย**
-เพราะหลังเจอคอลัมน์ที่เป็นช่วงแล้ว คอลัมน์ถัดไปใน index จะช่วยจำกัดขอบเขตการอ่านไม่ได้อีก
+**Rule:** put columns filtered with `=` **first** and the column filtered with a **range** (`BETWEEN`, `<`, `>`)
+**last**. Once a range column is reached, the following index columns can no longer narrow the scan.
 
-### ผลรวมทุกสถานการณ์
+### All scenarios
 
 | Index | Plan | Buffers | Median |
 |---|---|---|---|
-| ไม่มี | Parallel Seq Scan | 27,805 | 34.8 ms |
+| None | Parallel Seq Scan | 27,805 | 34.8 ms |
 | `(date, store_nbr, family)` | Index Scan | 3,500 | 7.9 ms |
 | `(store_nbr, family, date)` | Bitmap Index Scan | 369 | **0.145 ms** |
-| มีทั้งสองตัว (สภาพจริงหลังสร้าง) | planner เลือก `(store_nbr, family, date)` เอง | 369 | 0.155 ms |
+| Both (the real state after creation) | the planner picks `(store_nbr, family, date)` | 369 | 0.155 ms |
 
-สถานะ database ตอนนี้: เก็บ index ทั้งสองตัวไว้ `(date, store_nbr, family)` ต้องอยู่เพราะเป็นของ UNIQUE constraint
-ที่กันข้อมูลซ้ำ ส่วน `idx_sales_store_family_date` สร้างจาก `sql/30_indexes.sql`
+Current database state: both indexes are kept. `(date, store_nbr, family)` has to stay because it backs the UNIQUE
+constraint that prevents duplicate rows; `idx_sales_store_family_date` is created by `sql/30_indexes.sql`.
 
 ---
 
-## เพิ่มเติม: Materialized View ยอดขายรายวันต่อสาขา
+## Materialized view of daily sales per store
 
-ไฟล์: `sql/31_mv_store_daily_sales.sql`
+File: `sql/31_mv_store_daily_sales.sql`
 
-query วิเคราะห์หลายตัว (22, 25, 10 ข้อ 3) เริ่มด้วยการรวม 33 หมวดเป็น "1 แถวต่อสาขาต่อวัน" ซึ่งต้องอ่าน
-และ `GROUP BY` ข้อมูล 3 ล้านแถวทุกครั้งที่รัน `mv_store_daily_sales` คำนวณผลนั้นเก็บเป็นตารางจริงไว้ครั้งเดียว
+Several analysis queries (22, 25, quality check 3) start by collapsing 33 families into one row per store per day,
+which reads and `GROUP BY`s 3 million rows on every run. `mv_store_daily_sales` computes that result once and
+stores it as a real table.
 
 | | `sales` | `mv_store_daily_sales` |
 |---|---|---|
-| จำนวนแถว | 3,000,888 | 90,936 (เล็กกว่า 33 เท่า) |
-| ขนาด | 423 MB (รวม index) | 8 MB |
+| Rows | 3,000,888 | 90,936 (33× fewer) |
+| Size | 423 MB (with indexes) | 8 MB |
 
-คอลัมน์: `store_nbr, date, total_sales, items_on_promotion, families_with_sales, is_open`
-(`is_open = FALSE` คือช่วงก่อนสาขาเปิด 6,729 แถว ตัดออกได้ด้วย `WHERE is_open` ไม่ต้องเขียน CTE หาวันเปิดเองทุกครั้ง)
+Columns: `store_nbr, date, total_sales, items_on_promotion, families_with_sales, is_open`
+(`is_open = FALSE` marks the 6,729 rows before a store opened; filter with `WHERE is_open` instead of writing a CTE
+to find opening dates every time).
 
-| Query | อ่านจาก `sales` | อ่านจาก MV | เร็วขึ้น | ผลลัพธ์ |
+| Query | From `sales` | From the MV | Speed-up | Result |
 |---|---|---|---|---|
-| 22 วันในสัปดาห์ × ประเภทสาขา | 222 ms | 29 ms | ~7.5 เท่า | ตรงกันทุกแถว |
-| 10 ข้อ 3 สาขาที่เปิดทีหลัง | 138 ms | 6.8 ms | ~20 เท่า | ตรงกันทุกแถว |
+| 22 weekday × store type | 222 ms | 29 ms | ~7.5× | identical rows |
+| 10 check 3, late-opening stores | 138 ms | 6.8 ms | ~20× | identical rows |
 
-### ข้อแลกเปลี่ยน (จุดที่ควรพูดในสัมภาษณ์)
+### Trade-offs
 
-- **ข้อมูลไม่สดอัตโนมัติ** MV คือ snapshot ณ ตอนสร้าง ต้องสั่ง refresh หลังโหลดข้อมูลใหม่
+- **Not refreshed automatically.** A materialized view is a snapshot taken when it was built; refresh it after
+  loading new data:
   ```sql
   REFRESH MATERIALIZED VIEW CONCURRENTLY mv_store_daily_sales;
   ```
-  `CONCURRENTLY` ทำให้ระหว่าง refresh ยังอ่าน MV ได้ แต่ต้องมี UNIQUE index (`store_nbr, date`) ซึ่งสร้างไว้แล้ว
-  refresh ทั้งก้อนใช้เวลาประมาณ 1 วินาทีกับข้อมูลชุดนี้
-- **เหมาะกับงานวิเคราะห์/รายงาน** ที่ข้อมูลเปลี่ยนเป็นรอบ (รายวัน) ไม่เหมาะกับข้อมูลที่ต้องเห็นทันทีที่ insert
-- **ใช้ได้เฉพาะระดับที่สรุปไว้** ถ้าต้องการแยกหมวดสินค้าต้องกลับไปอ่าน `sales` หรือสร้าง MV อีกตัว
-- เทียบกับ index: index ทำให้**หาแถวเจอเร็ว** แต่ยังต้องรวม (aggregate) เองทุกครั้ง ส่วน MV **คำนวณผลรวมไว้ล่วงหน้า**
-  จึงช่วย query ที่ต้อง scan + GROUP BY ข้อมูลจำนวนมาก ซึ่ง index ช่วยได้น้อย
+  `CONCURRENTLY` keeps the view readable during the refresh, but requires a UNIQUE index (`store_nbr, date`),
+  which is already created. A full refresh takes about 1 second on this data.
+- **Suited to analysis and reporting** where data changes in batches (daily), not to data that must be visible as
+  soon as it is inserted.
+- **Only at the stored grain.** Per-family questions still need `sales` or another materialized view.
+- Compared with an index: an index **finds rows quickly** but still aggregates on every run, while a materialized
+  view **pre-computes the aggregate**, which helps queries that scan and `GROUP BY` many rows, where an index helps
+  little.
 
 ---
 
-## วิธีรันซ้ำ
+## Reproducing
 
 ```bash
-docker exec -i grocery-demand-sql-db-1 psql -U grocery -d grocery < sql/30_indexes.sql
-docker exec -i grocery-demand-sql-db-1 psql -U grocery -d grocery < sql/31_mv_store_daily_sales.sql
+docker compose exec -T db psql -U grocery -d grocery -f /sql/30_indexes.sql
+docker compose exec -T db psql -U grocery -d grocery -f /sql/31_mv_store_daily_sales.sql
 ```
 
-วัดแบบไม่มี index โดยไม่กระทบข้อมูลจริง:
+Measuring without the index, without changing the real data:
 
 ```sql
 BEGIN;
@@ -189,4 +191,4 @@ WHERE store_nbr = 44 AND family = 'GROCERY I'
 ROLLBACK;
 ```
 
-ตัวเลขเวลาจะต่างไปตามเครื่อง สิ่งที่ควรคงที่คือ**ชนิดของ plan** และ**จำนวน buffers**
+Timings differ between machines; what should stay the same is the **plan type** and the **buffer counts**.

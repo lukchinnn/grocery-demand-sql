@@ -1,18 +1,18 @@
 -- =====================================================================
--- 27 | วันเงินเดือนออก และแผ่นดินไหวปี 2016 มีผลต่อยอดขายแค่ไหน
--- เทคนิค: ระบุช่วงวันที่ + เทียบกับช่วงปกติ
+-- 27 | How much do paydays and the 2016 earthquake affect sales?
+-- Technique: tag date ranges + compare with a normal period
 -- =====================================================================
--- จากหน้าข้อมูล Kaggle:
---   * เงินเดือนภาครัฐออกทุก 2 สัปดาห์: วันที่ 15 และวันสุดท้ายของเดือน
---   * แผ่นดินไหว 7.8 เกิด 16 เม.ย. 2016 คนแห่บริจาคน้ำและของจำเป็น กระทบยอดขายหลายสัปดาห์
+-- From the Kaggle data description:
+--   * Public-sector wages are paid every two weeks: on the 15th and the last day of the month
+--   * A magnitude 7.8 earthquake struck on 16 Apr 2016; people donated water and essentials, affecting sales for weeks
 
 
 -- ---------------------------------------------------------------------
--- 27a. วันเงินเดือนออก
---   ระบุวัน: วันที่ 15 หรือ date = วันสุดท้ายของเดือน (date_trunc เดือนถัดไป - 1 วัน)
---   รวม "วันถัดไป" ด้วย เพราะคนมักไปซื้อหลังเงินเข้า
---   เทียบกับวันอื่นที่เป็นวันเดียวกันในสัปดาห์ (ตัดผลเสาร์-อาทิตย์ออก) แล้วเฉลี่ยรวม
---   ตัดวันที่ 1 ม.ค. ออก (ร้านส่วนใหญ่ปิด ยอดเกือบ 0) เพราะชนกับ "วันหลังเงินออก" ของ 31 ธ.ค.
+-- 27a. Paydays
+--   Tag days: the 15th, or date = last day of the month (date_trunc of next month - 1 day)
+--   Also tag the day after, because people often shop once the money arrives
+--   Compare with other days on the same weekday (removes the weekend effect), then average
+--   1 Jan is excluded (most stores closed, sales near 0), because it is the "day after payday" for 31 Dec
 -- ---------------------------------------------------------------------
 \echo '== 27a. payday effect =='
 WITH daily AS (
@@ -37,7 +37,7 @@ tagged AS (
     FROM daily
 ),
 dow_baseline AS (
-    -- ค่าเฉลี่ยวันปกติแยกตามวันในสัปดาห์ และแยกปี (ตัด trend การเติบโต)
+    -- normal-day average by weekday and by year (removes the growth trend)
     SELECT extract(year FROM date) AS yr, dow, avg(total_sales) AS baseline
     FROM tagged
     WHERE day_kind = 'other'
@@ -53,12 +53,12 @@ ORDER BY t.day_kind;
 
 
 -- ---------------------------------------------------------------------
--- 27b. แผ่นดินไหว 16 เม.ย. 2016
---   ช่วงก่อน : 4 สัปดาห์ก่อนเกิด  2016-03-19 .. 2016-04-15
---   ช่วงหลัง : 4 สัปดาห์หลังเกิด  2016-04-16 .. 2016-05-13
---   ใช้ 28 วันเท่ากันพอดี -> มีวันในสัปดาห์ครบชุดละ 4 วัน ไม่เอียง
---   แยกสาขาในจังหวัด Manabi (ศูนย์กลางแผ่นดินไหว) กับที่อื่น
---   และเทียบกับช่วงเดียวกันของปี 2015 เพื่อดูว่าเป็นฤดูกาลปกติหรือไม่
+-- 27b. Earthquake of 16 Apr 2016
+--   Before : 4 weeks before  2016-03-19 .. 2016-04-15
+--   After  : 4 weeks after   2016-04-16 .. 2016-05-13
+--   Exactly 28 days each -> every weekday appears 4 times, no weekday bias
+--   Stores in Manabi province (the epicentre) vs. everywhere else
+--   Compared with the same windows in 2015 to separate the normal seasonal change
 -- ---------------------------------------------------------------------
 \echo '== 27b. earthquake 2016-04-16: 4 weeks before vs after =='
 WITH s AS (
@@ -81,7 +81,7 @@ SELECT region,
        round(before_2016::numeric, 0)                             AS avg_daily_before,
        round(after_2016::numeric, 0)                              AS avg_daily_after,
        round((100 * (after_2016 / before_2016 - 1))::numeric, 1)  AS change_2016_pct,
-       round((100 * (after_2015 / before_2015 - 1))::numeric, 1)  AS same_window_2015_pct,  -- ฤดูกาลปกติ
+       round((100 * (after_2015 / before_2015 - 1))::numeric, 1)  AS same_window_2015_pct,  -- normal seasonal change
        round((100 * ((after_2016 / before_2016) - (after_2015 / before_2015)))::numeric, 1)
                                                                   AS earthquake_effect_pp
 FROM windows

@@ -1,13 +1,13 @@
 -- =====================================================================
--- 21 | กี่หมวดสินค้าทำยอดขาย 80% ของทั้งหมด (Pareto)
--- เทคนิค: สัดส่วนสะสม SUM() OVER (ORDER BY ...) / SUM() OVER ()
+-- 21 | How many product families make up 80% of sales (Pareto)
+-- Technique: cumulative share SUM() OVER (ORDER BY ...) / SUM() OVER ()
 -- =====================================================================
--- 1) รวมยอดขายต่อหมวด
--- 2) SUM(family_sales) OVER ()                 = ยอดรวมทั้งหมด (window ว่าง = ทุกแถว)
---    SUM(family_sales) OVER (ORDER BY ... DESC) = ยอดสะสมจากหมวดที่ขายดีที่สุดลงมา
--- 3) cumulative_pct = สะสม / ทั้งหมด  หมวดที่ยังอยู่ใน 80% คือหมวดที่ "ก่อนหน้าตัวมัน" สะสมยังไม่ถึง 80%
---    (ใช้ cum ก่อนหน้า เพื่อรวมหมวดที่ทำให้ข้าม 80% เข้าไปด้วย)
--- ใช้ ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW เพื่อให้สะสมทีละแถวแม้ยอดเท่ากัน
+-- 1) Total sales per family
+-- 2) SUM(family_sales) OVER ()                 = grand total (empty window = all rows)
+--    SUM(family_sales) OVER (ORDER BY ... DESC) = running total from the best-selling family down
+-- 3) cumulative_pct = running / total. A family is in the top 80% if the running total BEFORE it is still below 80%
+--    (using the previous running total includes the family that crosses 80%)
+-- ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW accumulates row by row even when totals tie
 
 WITH by_family AS (
     SELECT family, sum(sales) AS family_sales
@@ -33,7 +33,7 @@ SELECT rank,
 FROM ranked
 ORDER BY rank;
 
--- สรุปเป็นตัวเลขเดียว: กี่หมวดจากทั้งหมด
+-- Single-number summary: how many families out of the total
 WITH by_family AS (
     SELECT family, sum(sales) AS family_sales FROM sales GROUP BY family
 ),

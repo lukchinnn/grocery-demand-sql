@@ -1,14 +1,14 @@
 -- =====================================================================
--- 24 | หมวดไหนตอบสนองต่อโปรโมชันมากที่สุด
--- เทคนิค: CASE WHEN onpromotion > 0 + AVG
+-- 24 | Which families respond most to promotions?
+-- Technique: CASE WHEN onpromotion > 0 + AVG
 -- =====================================================================
--- 1) แบ่งแถวเป็น "มีโปร" / "ไม่มีโปร" ด้วย CASE WHEN onpromotion > 0
--- 2) AVG(sales) ของแต่ละกลุ่มต่อหมวด แล้วคำนวณ lift = มีโปร / ไม่มีโปร
--- ตัดข้อมูลที่จะทำให้ผลเพี้ยนออก:
---   * ก่อน 2014-04-01 onpromotion เป็น 0 ทั้งหมด (ยังไม่เริ่มเก็บข้อมูลโปร) -> ไม่ใช่ "ไม่มีโปร" จริง
---   * ช่วงก่อนสาขาเปิด (ยอด 0) -> ทำให้ค่าเฉลี่ยกลุ่มไม่มีโปรต่ำเกินจริง
---   * หมวดที่มีแถวโปรน้อยกว่า 1,000 แถว ค่าเฉลี่ยไม่น่าเชื่อถือ
--- ข้อควรระวัง: นี่เป็น correlation ไม่ใช่ causal ร้านอาจจัดโปรในช่วงที่ขายดีอยู่แล้ว
+-- 1) Split rows into "promo" / "no promo" with CASE WHEN onpromotion > 0
+-- 2) AVG(sales) per group per family, then lift = promo / no promo
+-- Excluded because they would distort the result:
+--   * before 2014-04-01 onpromotion is always 0 (not collected yet) -> not a real "no promotion"
+--   * the period before a store opened (zero sales) -> drags the no-promo average down
+--   * families with fewer than 1,000 promo rows: the average is unreliable
+-- Caution: this is correlation, not causation; stores may run promotions when sales are already high
 
 WITH promo_start AS (
     SELECT min(date) AS d FROM sales WHERE onpromotion > 0

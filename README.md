@@ -38,16 +38,19 @@ Scored on a time-based holdout of the last 16 days of training data (2017-07-31 
 |-----------------------------|-----------|----------|
 | Seasonal naive (lag 21)     | 0.633     | 92.7     |
 | Rolling mean (days 16–43)   | 0.550     | 99.0     |
-| **HistGradientBoosting**    | **0.401** | **70.3** |
+| **HistGradientBoosting**    | **0.399** | **69.8** |
 
-- **The model cuts RMSLE by 27% against the strongest baseline** (0.550 → 0.401), and by 37% against seasonal naive.
-  MAE drops from 99.0 to 70.3 units per series-day. Overall bias is +1.7%, but this hides
-  large offsetting errors: daily bias runs from −14.1% (1 Aug) to +19.3% (13 Aug).
-- **Half of the absolute error comes from two families.** BEVERAGES (25.2%) and GROCERY I (24.5%) are the largest
-  sources of error in units, even though their relative error (RMSLE 0.27 / 0.23) is among the lowest.
+**Kaggle leaderboard: RMSLE 0.41865** on the real test period (2017-08-16 to 2017-08-31), which is hidden
+from the model. The model is retrained on all training data before predicting it.
+
+- **The model cuts RMSLE by 27% against the strongest baseline** (0.550 → 0.399), and by 37% against seasonal naive.
+  MAE drops from 99.0 to 69.8 units per series-day. Overall bias is +2.4%, but this hides
+  large offsetting errors: daily bias runs from −10.2% (1 Aug) to +20.9% (13 Aug).
+- **Half of the absolute error comes from two families.** BEVERAGES (25.7%) and GROCERY I (23.6%) are the largest
+  sources of error in units, even though their relative error (RMSLE 0.26 / 0.21) is among the lowest.
   Reducing errors for these two families has the largest effect on stock levels.
-- **Seasonal spikes the lags cannot see are the main weakness.** SCHOOL AND OFFICE SUPPLIES has the worst RMSLE (0.707)
-  and is under-forecast by 71%. Back-to-school demand jumps in August (store 44: from at most 19 units a day in June–July to 87–740 during the holdout), and
+- **Seasonal spikes the lags cannot see are the main weakness.** SCHOOL AND OFFICE SUPPLIES has the worst RMSLE (0.685)
+  and is under-forecast by 69%. Back-to-school demand jumps in August (store 44: from at most 19 units a day in June–July to 87–740 during the holdout), and
   no feature encodes the school calendar. The model still beats the baseline here (1.879).
 
 ![Actual vs forecast](docs/img/03_actual_vs_forecast.png)
@@ -67,12 +70,12 @@ CSV → PostgreSQL (Docker) → SQL quality checks → SQL feature view
 | Indexes + materialized view | `sql/30_indexes.sql`, `sql/31_mv_store_daily_sales.sql` |
 | Test table + feature view | `sql/40_test_table.sql`, `sql/41_features_view.sql` |
 | Model, metrics, write-back, Kaggle submission | `notebooks/forecast.ipynb` |
-| Error monitoring | `sql/40_monitoring.sql` |
+| Error monitoring | `sql/50_monitoring.sql` |
 | README figures | `scripts/make_figures.py` |
 | Synthetic demo data | `scripts/make_sample_data.py` |
 | Run everything | `Makefile` |
 
-All features (lags, rolling means, holiday flags, forward-filled oil price) are computed in SQL.
+All features (lags, rolling means, holiday flags, the oil price from 16 days earlier) are computed in SQL.
 Python only reads `features`, fits the model, and writes predictions back.
 
 ## Schema
@@ -138,7 +141,7 @@ erDiagram
   `DISTINCT` instead.
 - `oil` and `holidays_events` have no FK to `sales`. They describe calendar days, not sales rows.
 
-Design notes (Thai): [`docs/schema-notes.md`](docs/schema-notes.md)
+More design notes: [`docs/schema-notes.md`](docs/schema-notes.md)
 
 ## Data quality findings
 
@@ -150,7 +153,7 @@ From `sql/10_quality_checks.sql` (plus one issue found while inspecting forecast
 | **Stores that opened late** | 8 stores have all-zero sales for 2+ months at the start. Store 52 (Manta) has zeros for 1,570 days until 2017-04-20 | `is_open` flag (date ≥ first non-zero sale). Pre-opening rows are excluded from training and from analysis averages |
 | **Missing oil prices** | 486 weekend days have no row, and 43 weekdays have a `NULL` price | Forward-fill in SQL (`COUNT() OVER` to group rows + `MAX() OVER (PARTITION BY grp)`), because PostgreSQL has no `IGNORE NULLS` |
 | **Unrecorded family sales** | 11 families sell 0 units nationwide for 150–368 days, mostly 2014-02 to 2015-05 | Training starts at 2015-06-01. Lags are computed on full history first, so early rows still get lags |
-| **Missing promotion data** | Store 3 has `onpromotion = 0` across all 33 families on 2017-08-01 (136–405 on surrounding days), but sales are normal | Not fixed yet. Likely cause: the model associates zero promotions with closed-store days. In training, 21.7% of GROCERY I and 12.0% of BEVERAGES rows with `onpromotion = 0` have zero sales, and in 574 of those 575 rows the whole store sold nothing. The model predicts ~200 units instead of ~8,000 for GROCERY I and BEVERAGES that day |
+| **Missing promotion data** | Store 3 has `onpromotion = 0` across all 33 families on 2017-08-01 (136–405 on surrounding days), but sales are normal | Not fixed yet. Likely cause: the model associates zero promotions with closed-store days. In training, 21.7% of GROCERY I and 12.0% of BEVERAGES rows with `onpromotion = 0` have zero sales, and in 574 of those 575 rows the whole store sold nothing. The model predicts 230 and 309 units instead of ~8,200 for GROCERY I and BEVERAGES that day |
 | Impossible values | 0 negative sales, 0 negative `onpromotion` | None needed |
 
 ## Analysis
@@ -191,7 +194,7 @@ A materialized view `mv_store_daily_sales` (3.0M → 91K rows) speeds up the sto
 | Weekday × store type (`22`) | 222 ms | 29 ms (~7.5×) |
 | Late-opening stores (quality check 3) | 138 ms | 6.8 ms (~20×) |
 
-Full plans and trade-offs (Thai): [`docs/performance.md`](docs/performance.md)
+Full plans and trade-offs: [`docs/performance.md`](docs/performance.md)
 
 ## Leakage prevention
 
@@ -210,18 +213,18 @@ validation, letting the model see the future. The holdout is the last 16 days of
 horizon), and the notebook asserts that the date ranges do not overlap. After model selection, the model is
 retrained on all data, including the holdout, before predicting the real test period.
 
-**Calendar, promotion and store features are known in advance**: day of week, day of month (paydays), holiday flags, planned promotions
-(given in `test.csv`), and store attributes.
+**External data is lagged too.** `oil.csv` runs to 2017-08-31, so the oil price on each forecast day is in the
+dataset, but it would not be known 16 days ahead. The model uses `oil_price_lag16`, the forward-filled price
+16 days before the forecast date. An earlier version used the same-day price. Removing that leak did not cost
+accuracy: holdout RMSLE went from 0.4007 to 0.3994 and the Kaggle score from 0.42325 to 0.41865.
 
-**Known limitation: oil price leaks.** `oil_price` is the price on the forecast date itself, for both the holdout and
-the test period (`oil.csv` runs to 2017-08-31). Forward-filling only covers missing days. In a real 16-day forecast
-these prices would not be known, so the reported scores are not fully leakage-free. The effect on the score has not
-been measured. The fix is to lag oil by at least 16 days and retrain.
+**Calendar, promotion and store features are known in advance**: day of week, day of month (paydays), holiday flags,
+planned promotions (given in `test.csv`), and store attributes.
 
 ## Monitoring
 
 `notebooks/forecast.ipynb` writes holdout and test predictions to `forecast_results` (57,024 rows, with a `split`
-column). `sql/40_monitoring.sql` defines a `forecast_errors` view and breaks error down by family, store type, store
+column). `sql/50_monitoring.sql` defines a `forecast_errors` view and breaks error down by family, store type, store
 and day type, always next to the baseline's error for the same slice.
 
 ![Error by family](docs/img/04_error_by_family.png)
@@ -259,7 +262,7 @@ goes to `outputs/forecast_run.ipynb`. Steps 3–6 below are the manual equivalen
    ```
 6. Monitor errors and regenerate the figures:
    ```bash
-   docker compose exec -T db psql -U grocery -d grocery -f /sql/40_monitoring.sql
+   docker compose exec -T db psql -U grocery -d grocery -f /sql/50_monitoring.sql
    python3 scripts/make_figures.py
    ```
 

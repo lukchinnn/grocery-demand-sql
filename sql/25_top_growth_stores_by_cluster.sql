@@ -1,13 +1,13 @@
 -- =====================================================================
--- 25 | Top 3 สาขาที่โตเร็วที่สุดของแต่ละ cluster
--- เทคนิค: CTE + ROW_NUMBER() OVER (PARTITION BY cluster ...)
+-- 25 | Top 3 fastest-growing stores in each cluster
+-- Technique: CTE + ROW_NUMBER() OVER (PARTITION BY cluster ...)
 -- =====================================================================
--- นิยาม "โต" = ยอดขายทั้งปี 2016 เทียบกับทั้งปี 2014 (ปีเต็มทั้งคู่)
--- 1) CTE yearly   : ยอดรวมต่อสาขาต่อปี (conditional aggregation แยก 2014 / 2016)
--- 2) กรองเฉพาะสาขาที่เปิดก่อน 2014-01-01 ไม่งั้นสาขาเปิดใหม่จะโตเป็นพัน % จากฐานเกือบ 0
--- 3) ROW_NUMBER() OVER (PARTITION BY cluster ORDER BY growth DESC) จัดอันดับแยกแต่ละ cluster
---    แล้วเลือก rank <= 3   (ROW_NUMBER ไม่มีอันดับซ้ำ ถ้าอยากให้คะแนนเท่ากันได้อันดับเดียวกันใช้ RANK)
--- หมายเหตุ: cluster ที่มีสาขาน้อยกว่า 3 แห่งจะได้น้อยกว่า 3 แถว
+-- "Growth" = full-year 2016 sales vs. full-year 2014 sales (both complete years)
+-- 1) CTE yearly   : total per store per year (conditional aggregation for 2014 / 2016)
+-- 2) Keep only stores open before 2014-01-01, otherwise new stores show growth in the thousands of % from a near-zero base
+-- 3) ROW_NUMBER() OVER (PARTITION BY cluster ORDER BY growth DESC) ranks within each cluster
+--    then keep rank <= 3   (ROW_NUMBER never ties; use RANK if equal growth should share a rank)
+-- Note: clusters with fewer than 3 stores return fewer than 3 rows
 
 WITH opened AS (
     SELECT store_nbr, min(date) AS first_sale_date
